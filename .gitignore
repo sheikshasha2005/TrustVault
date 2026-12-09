@@ -1,0 +1,24 @@
+# Python & Virtual Environment
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+instance/
+
+# Secrets & Local State
+.env
+backend/.env
+backend/private_uploads/
+backend/flask_session/
+backend/audit_test.*
+backend/owner_download_test.*
+backend/upload_test.py
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
