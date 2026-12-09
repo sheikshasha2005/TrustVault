@@ -9,7 +9,7 @@ services:
     name: trustvault
     runtime: python
     plan: free
-    buildCommand: "./build.sh"
+    buildCommand: "bash build.sh"
     startCommand: "cd backend && gunicorn --bind 0.0.0.0:$PORT --workers 2 run:app"
     envVars:
       - key: PYTHON_VERSION
