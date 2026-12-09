@@ -13,12 +13,13 @@ function formatDate(isoString) {
   return new Date(isoString).toLocaleString()
 }
 
-function getFileIcon(mime) {
-  if (!mime) return '📄'
-  if (mime === 'application/pdf') return '📕'
-  if (mime.startsWith('image/')) return '🖼️'
-  if (mime.startsWith('text/')) return '📝'
-  return '📄'
+function getExtLabel(filename, mime) {
+  const parts = String(filename || '').split('.')
+  if (parts.length > 1) return parts.pop().toUpperCase().slice(0, 4)
+  if (mime === 'application/pdf') return 'PDF'
+  if (mime?.startsWith('image/')) return 'IMG'
+  if (mime?.startsWith('text/')) return 'TXT'
+  return 'FILE'
 }
 
 const ACTION_LABELS = {
@@ -34,14 +35,6 @@ const ACTION_LABELS = {
   DELETE: 'Document deleted',
 }
 
-const VIEW_TITLES = {
-  dashboard: 'Dashboard',
-  owned: 'My Documents',
-  shared: 'Shared With Me',
-  audit: 'Audit Log',
-  security: 'Security & Guarantees',
-}
-
 function App() {
   const [initializing, setInitializing] = useState(true)
   const [user, setUser] = useState(null)
@@ -55,24 +48,25 @@ function App() {
   const [authBanner, setAuthBanner] = useState(null)
   const [loading, setLoading] = useState(false)
 
-  // Workspace navigation & mobile drawer
-  const [activeView, setActiveView] = useState('dashboard')
-  const [sidebarOpen, setSidebarOpen] = useState(false)
-  const topUploadInputRef = useRef(null)
+  // Navigation & file input
+  const [activeTab, setActiveTab] = useState('overview')
+  const fileInputRef = useRef(null)
 
-  // Workspace data
+  // Data state
   const [statusBanner, setStatusBanner] = useState(null)
   const [documents, setDocuments] = useState([])
   const [sharedDocuments, setSharedDocuments] = useState([])
   const [auditLogs, setAuditLogs] = useState([])
   const [chainValid, setChainValid] = useState(true)
+  const [docSearch, setDocSearch] = useState('')
+  const [sharedSearch, setSharedSearch] = useState('')
   const [auditActionFilter, setAuditActionFilter] = useState('')
   const [auditSearch, setAuditSearch] = useState('')
   const [appliedAuditSearch, setAppliedAuditSearch] = useState('')
   const [dataLoading, setDataLoading] = useState(false)
   const [uploading, setUploading] = useState(false)
 
-  // Share modal state
+  // Share modal
   const [shareDoc, setShareDoc] = useState(null)
   const [sharesList, setSharesList] = useState([])
   const [sharesLoading, setSharesLoading] = useState(false)
@@ -81,13 +75,13 @@ function App() {
   const [shareBanner, setShareBanner] = useState(null)
   const [shareSubmitting, setShareSubmitting] = useState(false)
 
-  // Document viewer modal state
+  // Document inline viewer modal
   const [viewerDoc, setViewerDoc] = useState(null)
   const [viewerContent, setViewerContent] = useState(null)
   const [viewerLoading, setViewerLoading] = useState(false)
   const [viewerError, setViewerError] = useState('')
 
-  // Per-document audit modal state
+  // Per-document audit modal
   const [docAuditTarget, setDocAuditTarget] = useState(null)
   const [docAuditLogs, setDocAuditLogs] = useState([])
   const [docAuditLoading, setDocAuditLoading] = useState(false)
@@ -188,6 +182,29 @@ function App() {
     }
   }, [loadDashboardData])
 
+  const totalActiveShares = useMemo(
+    () => documents.reduce((sum, doc) => sum + (doc.active_shares_count || 0), 0),
+    [documents],
+  )
+
+  const filteredOwnedDocs = useMemo(() => {
+    const term = docSearch.trim().toLowerCase()
+    if (!term) return documents
+    return documents.filter((d) => d.filename.toLowerCase().includes(term))
+  }, [docSearch, documents])
+
+  const filteredSharedDocs = useMemo(() => {
+    const term = sharedSearch.trim().toLowerCase()
+    if (!term) return sharedDocuments
+    return sharedDocuments.filter((d) =>
+      [d.filename, d.owner_username, d.owner_email]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(term),
+    )
+  }, [sharedDocuments, sharedSearch])
+
   const filteredAuditLogs = useMemo(() => {
     const term = appliedAuditSearch.trim().toLowerCase()
     if (!term) return auditLogs
@@ -215,11 +232,6 @@ function App() {
     setViewerDoc(null)
     setViewerContent(null)
     setViewerError('')
-  }
-
-  const navigateTo = (view) => {
-    setActiveView(view)
-    setSidebarOpen(false)
   }
 
   const handleSubmit = async (event) => {
@@ -251,7 +263,7 @@ function App() {
 
       if (isLogin) {
         setUser(data.user)
-        setActiveView('dashboard')
+        setActiveTab('overview')
         setStatusBanner(null)
         await loadDashboardData('')
       } else {
@@ -323,7 +335,7 @@ function App() {
         type: 'success',
         text: `Uploaded "${data.document.filename}" privately to your vault.`,
       })
-      setActiveView('owned')
+      setActiveTab('vault')
       await Promise.all([fetchOwnedDocuments(), fetchAuditLogs(auditActionFilter)])
     } catch (error) {
       setStatusBanner({ type: 'error', text: error.message })
@@ -604,7 +616,7 @@ function App() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `trustvault-audit-log-${new Date().toISOString().slice(0, 10)}.csv`
+    link.download = `trustvault-audit-${new Date().toISOString().slice(0, 10)}.csv`
     document.body.appendChild(link)
     link.click()
     link.remove()
@@ -613,122 +625,71 @@ function App() {
 
   if (initializing) {
     return (
-      <div className="app-container">
-        <header className="navbar">
-          <div className="brand">
-            <div className="brand-icon">T</div>
-            <span>TrustVault</span>
+      <div className="vault-shell">
+        <header className="vault-header">
+          <div className="vault-header-inner">
+            <div className="brand-mark">
+              <div className="brand-hex">TV</div>
+              <span>TrustVault</span>
+            </div>
           </div>
         </header>
-        <div className="empty-state">Checking secure session...</div>
+        <div className="empty-state">Verifying server session...</div>
       </div>
     )
   }
 
   if (user) {
     return (
-      <div className="workspace-shell">
-        {sidebarOpen && (
-          <div
-            className="sidebar-overlay"
-            onClick={() => setSidebarOpen(false)}
-          />
-        )}
-
-        <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
-          <div>
-            <div className="sidebar-brand">
-              <div className="sidebar-logo" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 2l7 4v6c0 5-3.5 9.3-7 10-3.5-.7-7-5-7-10V6l7-4z" />
-                  <circle cx="12" cy="11" r="2" />
-                  <path d="M12 13v3" />
-                </svg>
-              </div>
-              <div>
-                <div className="sidebar-brand-title">TrustVault</div>
-                <div className="sidebar-brand-sub">Secure document workspace</div>
-              </div>
+      <div className="vault-shell">
+        <header className="vault-header">
+          <div className="vault-header-inner">
+            <div className="brand-mark">
+              <div className="brand-hex">TV</div>
+              <span>TrustVault</span>
             </div>
 
-            <nav className="sidebar-nav">
-              <div>
-                <div className="sidebar-section-label">Workspace</div>
-                <div className="sidebar-menu">
-                  <button
-                    type="button"
-                    className={`sidebar-link ${activeView === 'dashboard' ? 'active' : ''}`}
-                    onClick={() => navigateTo('dashboard')}
-                  >
-                    <span className="sidebar-link-left">🏠 Dashboard</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`sidebar-link ${activeView === 'owned' ? 'active' : ''}`}
-                    onClick={() => navigateTo('owned')}
-                  >
-                    <span className="sidebar-link-left">📄 My Documents</span>
-                    <span className="sidebar-count">{documents.length}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`sidebar-link ${activeView === 'shared' ? 'active' : ''}`}
-                    onClick={() => navigateTo('shared')}
-                  >
-                    <span className="sidebar-link-left">👥 Shared With Me</span>
-                    <span className="sidebar-count">{sharedDocuments.length}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <div className="sidebar-section-label">Security</div>
-                <div className="sidebar-menu">
-                  <button
-                    type="button"
-                    className={`sidebar-link ${activeView === 'audit' ? 'active' : ''}`}
-                    onClick={() => navigateTo('audit')}
-                  >
-                    <span className="sidebar-link-left">📋 Audit Log</span>
-                    <span className="sidebar-count">{auditLogs.length}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`sidebar-link ${activeView === 'security' ? 'active' : ''}`}
-                    onClick={() => navigateTo('security')}
-                  >
-                    <span className="sidebar-link-left">🛡️ Access &amp; Security</span>
-                  </button>
-                </div>
-              </div>
-            </nav>
-          </div>
-
-          <div className="sidebar-footer-card">
-            <strong>Private by default</strong>
-            <p>
-              Documents stay private until you share them. Every view, download,
-              and revocation is checked on the server.
-            </p>
-          </div>
-        </aside>
-
-        <div className="workspace-body">
-          <header className="topbar">
-            <div className="topbar-left">
+            <nav className="nav-pills" aria-label="Primary navigation">
               <button
                 type="button"
-                className="mobile-menu-btn"
-                onClick={() => setSidebarOpen(!sidebarOpen)}
+                className={`nav-pill ${activeTab === 'overview' ? 'active' : ''}`}
+                onClick={() => setActiveTab('overview')}
               >
-                ☰ Menu
+                Overview
               </button>
-              <span className="topbar-title">{VIEW_TITLES[activeView]}</span>
-            </div>
+              <button
+                type="button"
+                className={`nav-pill ${activeTab === 'vault' ? 'active' : ''}`}
+                onClick={() => setActiveTab('vault')}
+              >
+                My Vault <span className="pill-count">{documents.length}</span>
+              </button>
+              <button
+                type="button"
+                className={`nav-pill ${activeTab === 'shared' ? 'active' : ''}`}
+                onClick={() => setActiveTab('shared')}
+              >
+                Shared With Me <span className="pill-count">{sharedDocuments.length}</span>
+              </button>
+              <button
+                type="button"
+                className={`nav-pill ${activeTab === 'audit' ? 'active' : ''}`}
+                onClick={() => setActiveTab('audit')}
+              >
+                Audit Trail <span className="pill-count">{auditLogs.length}</span>
+              </button>
+              <button
+                type="button"
+                className={`nav-pill ${activeTab === 'security' ? 'active' : ''}`}
+                onClick={() => setActiveTab('security')}
+              >
+                Security Model
+              </button>
+            </nav>
 
-            <div className="topbar-right">
+            <div className="header-actions">
               <input
-                ref={topUploadInputRef}
+                ref={fileInputRef}
                 type="file"
                 accept=".pdf,.png,.jpg,.jpeg,.txt"
                 onChange={handleUpload}
@@ -738,125 +699,156 @@ function App() {
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => topUploadInputRef.current?.click()}
+                onClick={() => fileInputRef.current?.click()}
                 disabled={uploading}
               >
-                {uploading ? 'Uploading...' : '↑ Upload'}
+                {uploading ? 'Uploading...' : '+ Upload File'}
               </button>
 
-              <span className="user-chip" title={user.email}>
-                <span className="online-dot" />
+              <span className="account-tag" title={user.email}>
+                <span className="status-pulse" />
                 <span>{user.username}</span>
-                {user.role === 'admin' && (
-                  <span className="role-badge">Admin</span>
-                )}
+                {user.role === 'admin' && <span className="role-chip">Admin</span>}
               </span>
 
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="header-btn-outline"
                 onClick={handleLogout}
                 disabled={loading}
               >
-                Log out
+                Sign out
               </button>
             </div>
-          </header>
+          </div>
+        </header>
 
-          <main className="workspace-content">
-            {statusBanner && (
-              <div
-                className={`banner ${
-                  statusBanner.type === 'error' ? 'banner-error' : 'banner-success'
-                }`}
-                role="status"
-              >
-                {statusBanner.text}
-              </div>
-            )}
+        <main className="vault-main">
+          {statusBanner && (
+            <div
+              className={`banner ${
+                statusBanner.type === 'error' ? 'banner-error' : 'banner-success'
+              }`}
+              role="status"
+            >
+              {statusBanner.text}
+            </div>
+          )}
 
-            {/* DASHBOARD VIEW */}
-            {activeView === 'dashboard' && (
-              <>
-                <div className="page-intro" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-                  <div>
-                    <h1>Welcome back, {user.username}</h1>
-                    <p>
-                      Signed in as {user.email}. All authorization checks and hash-linked audit logs run on the server.
-                    </p>
-                  </div>
+          {/* OVERVIEW TAB */}
+          {activeTab === 'overview' && (
+            <>
+              <section className="hero-strip">
+                <div>
+                  <h1>{user.username}&apos;s Confidential Vault</h1>
+                  <p>
+                    Signed in as {user.email} · Server-side authorization &amp;{' '}
+                    {chainValid
+                      ? 'SHA-256 audit chain verified'
+                      : 'audit integrity alert'}
+                  </p>
+                </div>
+                <div className="hero-strip-actions">
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="btn btn-primary"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploading}
+                  >
+                    {uploading ? 'Uploading...' : '+ Upload Document'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-light"
+                    onClick={() => setActiveTab('audit')}
+                  >
+                    Inspect Audit Chain
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-light"
                     onClick={() => loadDashboardData(auditActionFilter)}
                     disabled={dataLoading}
                   >
-                    {dataLoading ? 'Refreshing...' : '↻ Refresh'}
+                    {dataLoading ? 'Syncing...' : '↻ Sync'}
                   </button>
                 </div>
+              </section>
 
-                <div className="stats-grid">
-                  <div className="stat-card" onClick={() => navigateTo('owned')}>
-                    <div>
-                      <div className="stat-label">My Documents</div>
-                      <div className="stat-value">{documents.length}</div>
-                    </div>
-                    <span className="stat-icon">📁</span>
-                  </div>
-                  <div className="stat-card" onClick={() => navigateTo('shared')}>
-                    <div>
-                      <div className="stat-label">Shared With Me</div>
-                      <div className="stat-value">{sharedDocuments.length}</div>
-                    </div>
-                    <span className="stat-icon">🤝</span>
-                  </div>
-                  <div className="stat-card" onClick={() => navigateTo('audit')}>
-                    <div>
-                      <div className="stat-label">Audit Events</div>
-                      <div className="stat-value">{auditLogs.length}</div>
-                    </div>
-                    <span className="stat-icon">📋</span>
+              <section className="metrics-grid">
+                <div className="metric-tile" onClick={() => setActiveTab('vault')}>
+                  <div className="metric-label">Owned Files</div>
+                  <div className="metric-val">{documents.length}</div>
+                  <div className="metric-sub">Private by default</div>
+                </div>
+                <div className="metric-tile" onClick={() => setActiveTab('shared')}>
+                  <div className="metric-label">Shared With Me</div>
+                  <div className="metric-val">{sharedDocuments.length}</div>
+                  <div className="metric-sub">Active incoming shares</div>
+                </div>
+                <div className="metric-tile" onClick={() => setActiveTab('vault')}>
+                  <div className="metric-label">Active Shares Granted</div>
+                  <div className="metric-val">{totalActiveShares}</div>
+                  <div className="metric-sub">Revocable instantaneously</div>
+                </div>
+                <div className="metric-tile" onClick={() => setActiveTab('audit')}>
+                  <div className="metric-label">Audit Events</div>
+                  <div className="metric-val">{auditLogs.length}</div>
+                  <div className="metric-sub">
+                    {chainValid ? 'Chain intact' : 'Tampering flagged'}
                   </div>
                 </div>
+              </section>
 
-                <div
-                  className={`banner ${
-                    chainValid ? 'banner-success' : 'banner-error'
-                  }`}
-                >
-                  {chainValid
-                    ? '✓ Integrity verified: All audit entries link cleanly in the SHA-256 hash chain.'
-                    : '⚠ Warning: Hash-chain tampering detected in audit_logs.'}
-                </div>
-
-                <div className="card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                    <h3 style={{ fontSize: 16, color: '#172d59' }}>Recent Documents</h3>
+              <section className="overview-split">
+                <div className="surface-card">
+                  <div className="card-head">
+                    <div>
+                      <h2>Vault Documents</h2>
+                      <div className="card-sub">Quick access to your recently uploaded files</div>
+                    </div>
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={() => navigateTo('owned')}
+                      onClick={() => setActiveTab('vault')}
                     >
-                      View all
+                      Open My Vault →
                     </button>
                   </div>
+
+                  <div className="dropzone-bar">
+                    <div>
+                      <h4>Add a confidential file</h4>
+                      <p>PDF, PNG, JPG, or TXT up to 10 MB — unreachable until shared.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploading}
+                    >
+                      {uploading ? 'Uploading...' : 'Select File'}
+                    </button>
+                  </div>
+
                   {documents.length === 0 ? (
                     <div className="empty-state">
-                      No documents uploaded yet. Click <strong>↑ Upload</strong> in the top bar to store your first private file.
+                      Your vault is empty. Upload your first document above.
                     </div>
                   ) : (
-                    <div className="doc-list">
+                    <div className="doc-grid">
                       {documents.slice(0, 4).map((doc) => (
-                        <div className="doc-row" key={doc.id}>
-                          <div className="doc-info">
-                            <div className="doc-icon">{getFileIcon(doc.file_type)}</div>
+                        <div className="doc-item" key={doc.id}>
+                          <div className="doc-left">
+                            <div className="ext-badge">
+                              {getExtLabel(doc.filename, doc.file_type)}
+                            </div>
                             <div>
-                              <div className="doc-name">{doc.filename}</div>
-                              <div className="doc-meta">
+                              <div className="doc-title">{doc.filename}</div>
+                              <div className="doc-sub">
                                 <span>{formatBytes(doc.file_size)}</span>
-                                <span>•</span>
-                                <span className="badge badge-neutral">
-                                  {doc.active_shares_count || 0} active shares
+                                <span className="badge badge-slate">
+                                  {doc.active_shares_count || 0} shares
                                 </span>
                               </div>
                             </div>
@@ -867,7 +859,7 @@ function App() {
                               className="btn btn-secondary btn-sm"
                               onClick={() => openViewer(doc, 'download')}
                             >
-                              View
+                              Preview
                             </button>
                             <button
                               type="button"
@@ -882,361 +874,455 @@ function App() {
                     </div>
                   )}
                 </div>
-              </>
-            )}
 
-            {/* MY DOCUMENTS VIEW */}
-            {activeView === 'owned' && (
-              <>
-                <div className="page-intro">
-                  <h1>My Documents</h1>
-                  <p>Files you own. Share with specific colleagues or revoke access immediately at any time.</p>
-                </div>
-
-                <div className="card">
-                  <div className="upload-bar">
+                <div className="surface-card">
+                  <div className="card-head">
                     <div>
-                      <h3>Upload Private Document</h3>
-                      <p>Supported: PDF, PNG, JPG, TXT (max 10 MB). Private by default until explicitly shared.</p>
+                      <h3>Live Security Timeline</h3>
+                      <div className="card-sub">Latest hash-linked audit entries</div>
                     </div>
                     <button
                       type="button"
-                      className="btn btn-primary"
-                      onClick={() => topUploadInputRef.current?.click()}
-                      disabled={uploading}
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setActiveTab('audit')}
                     >
-                      {uploading ? 'Uploading...' : '+ Choose File'}
+                      Full Log
                     </button>
                   </div>
 
-                  {documents.length === 0 ? (
-                    <div className="empty-state">
-                      No documents uploaded yet. Upload your first confidential file above.
-                    </div>
+                  {auditLogs.length === 0 ? (
+                    <div className="empty-state">No audit events yet.</div>
                   ) : (
-                    <div className="doc-list">
-                      {documents.map((doc) => (
-                        <div className="doc-row" key={doc.id}>
-                          <div className="doc-info">
-                            <div className="doc-icon">{getFileIcon(doc.file_type)}</div>
-                            <div>
-                              <div className="doc-name">{doc.filename}</div>
-                              <div className="doc-meta">
-                                <span>{doc.file_type}</span>
-                                <span>•</span>
-                                <span>{formatBytes(doc.file_size)}</span>
-                                <span>•</span>
-                                <span>Uploaded {formatDate(doc.uploaded_at)}</span>
-                                <span className="badge badge-neutral">
-                                  {doc.active_shares_count || 0} active shares
-                                </span>
-                              </div>
+                    <div className="timeline">
+                      {auditLogs.slice(0, 6).map((entry) => (
+                        <div className="timeline-item" key={entry.id}>
+                          <div className="timeline-dot" />
+                          <div>
+                            <div className="timeline-title">
+                              {ACTION_LABELS[entry.action] || entry.action}
+                              {entry.document_name ? ` · ${entry.document_name}` : ''}
                             </div>
-                          </div>
-
-                          <div className="doc-actions">
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => openViewer(doc, 'download')}
-                            >
-                              View
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => handleDownloadFile(doc, false)}
-                            >
-                              Download
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              onClick={() => openShareModal(doc)}
-                            >
-                              Share &amp; Access
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => openDocumentAudit(doc)}
-                            >
-                              Audit
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-sm"
-                              onClick={() => handleDeleteDocument(doc)}
-                            >
-                              Delete
-                            </button>
+                            <div className="timeline-meta">
+                              {entry.actor_username} ({entry.actor_email}) · {formatDate(entry.timestamp)}
+                            </div>
                           </div>
                         </div>
                       ))}
                     </div>
                   )}
                 </div>
-              </>
-            )}
+              </section>
+            </>
+          )}
 
-            {/* SHARED WITH ME VIEW */}
-            {activeView === 'shared' && (
-              <>
-                <div className="page-intro">
-                  <h1>Shared With Me</h1>
-                  <p>Documents shared with your account. Server checks enforce view-only vs download permissions.</p>
+          {/* MY VAULT TAB */}
+          {activeTab === 'vault' && (
+            <section className="surface-card">
+              <div className="card-head">
+                <div>
+                  <h2>My Vault</h2>
+                  <div className="card-sub">
+                    Only you can share, change permissions, revoke access, or delete these files.
+                  </div>
                 </div>
-
-                <div className="card">
-                  {sharedDocuments.length === 0 ? (
-                    <div className="empty-state">
-                      No documents are currently shared with you.
-                    </div>
-                  ) : (
-                    <div className="doc-list">
-                      {sharedDocuments.map((doc) => (
-                        <div className="doc-row" key={doc.share_id || doc.id}>
-                          <div className="doc-info">
-                            <div className="doc-icon">{getFileIcon(doc.file_type)}</div>
-                            <div>
-                              <div className="doc-name">{doc.filename}</div>
-                              <div className="doc-meta">
-                                <span>
-                                  Owner: {doc.owner_username} ({doc.owner_email})
-                                </span>
-                                <span>•</span>
-                                <span>{formatBytes(doc.file_size)}</span>
-                                <span>•</span>
-                                <span
-                                  className={`badge ${
-                                    doc.permission === 'download'
-                                      ? 'badge-download'
-                                      : 'badge-view'
-                                  }`}
-                                >
-                                  {doc.permission === 'download'
-                                    ? 'View & Download'
-                                    : 'View Only'}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="doc-actions">
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              onClick={() => openViewer(doc, doc.permission)}
-                            >
-                              View
-                            </button>
-                            {doc.permission === 'download' && (
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => handleDownloadFile(doc, true)}
-                              >
-                                Download
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-
-            {/* AUDIT LOG VIEW */}
-            {activeView === 'audit' && (
-              <>
-                <div className="page-intro">
-                  <h1>Audit Log</h1>
-                  <p>
-                    Append-only record of uploads, sharing, revocations, access events, and sign-ins.
-                  </p>
-                </div>
-
-                <div
-                  className={`banner ${
-                    chainValid ? 'banner-success' : 'banner-error'
-                  }`}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploading}
                 >
-                  {chainValid
-                    ? '✓ All audit entries link cleanly in the SHA-256 hash chain.'
-                    : '⚠ Integrity check failed: One or more audit records were modified outside the application.'}
+                  {uploading ? 'Uploading...' : '+ Upload Document'}
+                </button>
+              </div>
+
+              <div className="doc-toolbar">
+                <input
+                  type="text"
+                  className="search-input"
+                  style={{ minWidth: 260, flex: 1, maxWidth: 420 }}
+                  placeholder="Search owned documents by filename..."
+                  value={docSearch}
+                  onChange={(e) => setDocSearch(e.target.value)}
+                />
+                <span className="card-sub">
+                  Showing {filteredOwnedDocs.length} of {documents.length} files
+                </span>
+              </div>
+
+              {filteredOwnedDocs.length === 0 ? (
+                <div className="empty-state">
+                  {documents.length === 0
+                    ? 'No documents uploaded yet. Click "+ Upload Document" to add a file.'
+                    : 'No owned documents match your search.'}
                 </div>
+              ) : (
+                <div className="doc-grid">
+                  {filteredOwnedDocs.map((doc) => (
+                    <div className="doc-item" key={doc.id}>
+                      <div className="doc-left">
+                        <div className="ext-badge">
+                          {getExtLabel(doc.filename, doc.file_type)}
+                        </div>
+                        <div>
+                          <div className="doc-title">{doc.filename}</div>
+                          <div className="doc-sub">
+                            <span>{doc.file_type}</span>
+                            <span>•</span>
+                            <span>{formatBytes(doc.file_size)}</span>
+                            <span>•</span>
+                            <span>{formatDate(doc.uploaded_at)}</span>
+                            <span className="badge badge-teal">
+                              {doc.active_shares_count || 0} active shares
+                            </span>
+                          </div>
+                        </div>
+                      </div>
 
-                <div className="card">
-                  <form className="filter-bar" onSubmit={handleApplyAuditFilter}>
-                    <div className="filter-field">
-                      <label>Search</label>
-                      <input
-                        type="text"
-                        className="filter-input"
-                        placeholder="Actor, document, details, or hash..."
-                        value={auditSearch}
-                        onChange={(e) => setAuditSearch(e.target.value)}
-                      />
+                      <div className="doc-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => openViewer(doc, 'download')}
+                        >
+                          View
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleDownloadFile(doc, false)}
+                        >
+                          Download
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => openShareModal(doc)}
+                        >
+                          Share &amp; Access
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => openDocumentAudit(doc)}
+                        >
+                          Audit
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => handleDeleteDocument(doc)}
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </div>
-
-                    <div className="filter-field">
-                      <label>Action</label>
-                      <select
-                        className="audit-select"
-                        value={auditActionFilter}
-                        onChange={(e) => setAuditActionFilter(e.target.value)}
-                      >
-                        <option value="">All actions</option>
-                        <option value="REGISTER">Account registered</option>
-                        <option value="LOGIN">Signed in</option>
-                        <option value="LOGOUT">Signed out</option>
-                        <option value="UPLOAD">Document uploaded</option>
-                        <option value="SHARE">Access shared</option>
-                        <option value="SHARE_UPDATE">Permission updated</option>
-                        <option value="VIEW">Viewed</option>
-                        <option value="DOWNLOAD">Downloaded</option>
-                        <option value="REVOKE">Access revoked</option>
-                        <option value="DELETE">Document deleted</option>
-                      </select>
-                    </div>
-
-                    <button type="submit" className="btn btn-primary">
-                      Filter
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={handleExportAuditCsv}
-                      disabled={filteredAuditLogs.length === 0}
-                    >
-                      Export CSV
-                    </button>
-                  </form>
-
-                  {filteredAuditLogs.length === 0 ? (
-                    <div className="empty-state">No audit records match the current filter.</div>
-                  ) : (
-                    <div className="table-wrap">
-                      <table className="audit-table">
-                        <thead>
-                          <tr>
-                            <th>Time</th>
-                            <th>Actor</th>
-                            <th>Action</th>
-                            <th>Document</th>
-                            <th>Details</th>
-                            <th>Hash</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {filteredAuditLogs.map((entry) => (
-                            <tr key={entry.id}>
-                              <td style={{ whiteSpace: 'nowrap' }}>
-                                {formatDate(entry.timestamp)}
-                              </td>
-                              <td>
-                                <div style={{ fontWeight: 600 }}>
-                                  {entry.actor_username}
-                                </div>
-                                <small style={{ color: '#64748b' }}>
-                                  {entry.actor_email}
-                                </small>
-                              </td>
-                              <td>
-                                <span
-                                  className={`badge ${
-                                    entry.action === 'REVOKE' ||
-                                    entry.action === 'DELETE'
-                                      ? 'badge-danger'
-                                      : entry.action === 'DOWNLOAD'
-                                        ? 'badge-download'
-                                        : 'badge-view'
-                                  }`}
-                                >
-                                  {ACTION_LABELS[entry.action] || entry.action}
-                                </span>
-                              </td>
-                              <td>
-                                {entry.document_name
-                                  ? `${entry.document_name} (#${entry.document_id})`
-                                  : '-'}
-                              </td>
-                              <td>{entry.details || '-'}</td>
-                              <td>
-                                <span
-                                  className="hash-code"
-                                  title={`prev: ${entry.previous_hash}\nhash: ${entry.entry_hash}`}
-                                >
-                                  {entry.entry_hash.slice(0, 10)}...
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                  ))}
                 </div>
-              </>
-            )}
+              )}
+            </section>
+          )}
 
-            {/* SECURITY OVERVIEW */}
-            {activeView === 'security' && (
-              <>
-                <div className="page-intro">
-                  <h1>Access &amp; Security Controls</h1>
-                  <p>
-                    Summary of active session protections and server-enforced guarantees for {user.email}.
-                  </p>
+          {/* SHARED WITH ME TAB */}
+          {activeTab === 'shared' && (
+            <section className="surface-card">
+              <div className="card-head">
+                <div>
+                  <h2>Shared With Me</h2>
+                  <div className="card-sub">
+                    Permissions are enforced server-side on every view and download request.
+                  </div>
                 </div>
+              </div>
 
-                <div className="card">
-                  <div className="security-grid">
-                    <div className="security-item">
-                      <h4>G1 — Server-Side Authorization</h4>
-                      <p>
-                        Files are stored privately outside static web roots and served only after verifying your session and ownership or active share on the server.
-                      </p>
+              <div className="doc-toolbar">
+                <input
+                  type="text"
+                  className="search-input"
+                  style={{ minWidth: 260, flex: 1, maxWidth: 420 }}
+                  placeholder="Search by filename or owner email..."
+                  value={sharedSearch}
+                  onChange={(e) => setSharedSearch(e.target.value)}
+                />
+                <span className="card-sub">
+                  {filteredSharedDocs.length} active share(s)
+                </span>
+              </div>
+
+              {filteredSharedDocs.length === 0 ? (
+                <div className="empty-state">
+                  No active shared documents found for your account.
+                </div>
+              ) : (
+                <div className="doc-grid">
+                  {filteredSharedDocs.map((doc) => (
+                    <div className="doc-item" key={doc.share_id || doc.id}>
+                      <div className="doc-left">
+                        <div className="ext-badge">
+                          {getExtLabel(doc.filename, doc.file_type)}
+                        </div>
+                        <div>
+                          <div className="doc-title">{doc.filename}</div>
+                          <div className="doc-sub">
+                            <span>
+                              From: {doc.owner_username} ({doc.owner_email})
+                            </span>
+                            <span>•</span>
+                            <span>{formatBytes(doc.file_size)}</span>
+                            <span>•</span>
+                            <span
+                              className={`badge ${
+                                doc.permission === 'download'
+                                  ? 'badge-teal'
+                                  : 'badge-amber'
+                              }`}
+                            >
+                              {doc.permission === 'download'
+                                ? 'View & Download'
+                                : 'View Only'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="doc-actions">
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => openViewer(doc, doc.permission)}
+                        >
+                          View
+                        </button>
+                        {doc.permission === 'download' && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleDownloadFile(doc, true)}
+                          >
+                            Download
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="security-item">
-                      <h4>G2 — Immediate Revocation</h4>
-                      <p>
-                        Revoking a share sets <code>is_active = false</code> immediately and serves documents with <code>Cache-Control: no-store</code> so prior links stop working instantly.
-                      </p>
-                    </div>
-                    <div className="security-item">
-                      <h4>G3 — View vs Download Enforcement</h4>
-                      <p>
-                        View-only recipients can preview files inline via <code>/view</code>, while <code>/shared-download</code> returns 403 Forbidden unless explicit download permission is active.
-                      </p>
-                    </div>
-                    <div className="security-item">
-                      <h4>G4 &amp; G5 — Owner Control &amp; Hash-Chained Audit</h4>
-                      <p>
-                        Only document owners (or admins) can share, revoke, delete, or read a document&apos;s audit log. Audit entries are append-only and SHA-256 hash-linked.
-                      </p>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* AUDIT TRAIL TAB */}
+          {activeTab === 'audit' && (
+            <>
+              <div
+                className={`banner ${
+                  chainValid ? 'banner-success' : 'banner-error'
+                }`}
+              >
+                {chainValid
+                  ? '✓ SHA-256 Hash Chain Verified: Every audit record links cleanly from GENESIS to the latest event.'
+                  : '⚠ Integrity Alert: Hash-chain verification failed. Database tampering detected.'}
+              </div>
+
+              <section className="surface-card">
+                <div className="card-head">
+                  <div>
+                    <h2>Tamper-Evident Audit Trail</h2>
+                    <div className="card-sub">
+                      Append-only log of sign-ins, uploads, shares, views, downloads, revocations, and deletions.
                     </div>
                   </div>
                 </div>
-              </>
-            )}
-          </main>
 
-          <footer className="workspace-footer">
-            <span>TrustVault — Private by default, controlled sharing.</span>
-            <span>Security actions are recorded in the audit log.</span>
-          </footer>
-        </div>
+                <form className="audit-filters" onSubmit={handleApplyAuditFilter}>
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: '#475569',
+                        marginBottom: 5,
+                      }}
+                    >
+                      Search Events
+                    </label>
+                    <input
+                      type="text"
+                      className="search-input"
+                      style={{ width: '100%' }}
+                      placeholder="Filter by actor, filename, details, or hash..."
+                      value={auditSearch}
+                      onChange={(e) => setAuditSearch(e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: '#475569',
+                        marginBottom: 5,
+                      }}
+                    >
+                      Action Type
+                    </label>
+                    <select
+                      className="select-input"
+                      style={{ width: '100%' }}
+                      value={auditActionFilter}
+                      onChange={(e) => setAuditActionFilter(e.target.value)}
+                    >
+                      <option value="">All actions</option>
+                      <option value="REGISTER">Account registered</option>
+                      <option value="LOGIN">Signed in</option>
+                      <option value="LOGOUT">Signed out</option>
+                      <option value="UPLOAD">Document uploaded</option>
+                      <option value="SHARE">Access shared</option>
+                      <option value="SHARE_UPDATE">Permission updated</option>
+                      <option value="VIEW">Viewed</option>
+                      <option value="DOWNLOAD">Downloaded</option>
+                      <option value="REVOKE">Access revoked</option>
+                      <option value="DELETE">Document deleted</option>
+                    </select>
+                  </div>
+
+                  <button type="submit" className="btn btn-primary">
+                    Apply
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleExportAuditCsv}
+                    disabled={filteredAuditLogs.length === 0}
+                  >
+                    Export CSV
+                  </button>
+                </form>
+
+                {filteredAuditLogs.length === 0 ? (
+                  <div className="empty-state">No audit records match your filter.</div>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="audit-table">
+                      <thead>
+                        <tr>
+                          <th>Timestamp</th>
+                          <th>Actor</th>
+                          <th>Action</th>
+                          <th>Document</th>
+                          <th>Details</th>
+                          <th>Entry Hash</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredAuditLogs.map((entry) => (
+                          <tr key={entry.id}>
+                            <td style={{ whiteSpace: 'nowrap' }}>
+                              {formatDate(entry.timestamp)}
+                            </td>
+                            <td>
+                              <div style={{ fontWeight: 700 }}>
+                                {entry.actor_username}
+                              </div>
+                              <small style={{ color: '#64748b' }}>
+                                {entry.actor_email}
+                              </small>
+                            </td>
+                            <td>
+                              <span
+                                className={`badge ${
+                                  entry.action === 'REVOKE' ||
+                                  entry.action === 'DELETE'
+                                    ? 'badge-red'
+                                    : entry.action === 'DOWNLOAD'
+                                      ? 'badge-teal'
+                                      : 'badge-slate'
+                                }`}
+                              >
+                                {ACTION_LABELS[entry.action] || entry.action}
+                              </span>
+                            </td>
+                            <td>
+                              {entry.document_name
+                                ? `${entry.document_name} (#${entry.document_id})`
+                                : '—'}
+                            </td>
+                            <td>{entry.details || '—'}</td>
+                            <td>
+                              <span
+                                className="hash-pill"
+                                title={`prev: ${entry.previous_hash}\nhash: ${entry.entry_hash}`}
+                              >
+                                {entry.entry_hash.slice(0, 12)}…
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+
+          {/* SECURITY MODEL TAB */}
+          {activeTab === 'security' && (
+            <section className="surface-card">
+              <div className="card-head">
+                <div>
+                  <h2>Server-Enforced Security Guarantees</h2>
+                  <div className="card-sub">
+                    Every authorization check and hash-chain append runs exclusively on the backend.
+                  </div>
+                </div>
+              </div>
+
+              <div className="guarantees-grid">
+                <div className="guarantee-box">
+                  <h4>G1 — No Unauthorised Access</h4>
+                  <p>
+                    Documents are stored privately outside static routes and checked on the server against your session and ownership or active share on every request.
+                  </p>
+                </div>
+                <div className="guarantee-box">
+                  <h4>G2 — Immediate Revocation</h4>
+                  <p>
+                    Revoking access flips <code>is_active = false</code> immediately and serves all file responses with <code>Cache-Control: no-store</code>.
+                  </p>
+                </div>
+                <div className="guarantee-box">
+                  <h4>G3 — Granular Permissions</h4>
+                  <p>
+                    Recipients granted <code>view</code> can preview inline via <code>/view</code>, while <code>/shared-download</code> refuses them with HTTP 403.
+                  </p>
+                </div>
+                <div className="guarantee-box">
+                  <h4>G4 &amp; G5 — Owner Control &amp; Hash-Chained Audit</h4>
+                  <p>
+                    Only document owners (or admins) can share, revoke, delete, or view a file&apos;s audit log. Audit records are append-only and SHA-256 linked.
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
+        </main>
+
+        <footer className="vault-footer">
+          <div className="vault-footer-inner">
+            <span>TrustVault · Private by default, enforced server-side.</span>
+            <span>All security events are appended to the SHA-256 audit log.</span>
+          </div>
+        </footer>
 
         {/* Share & Access Management Modal */}
         {shareDoc && (
           <div className="modal-backdrop" onClick={() => setShareDoc(null)}>
             <div className="modal-card" onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
-                <h3>Share &amp; Access — {shareDoc.filename}</h3>
+                <h3>Manage Access — {shareDoc.filename}</h3>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -1275,7 +1361,7 @@ function App() {
                     className="btn btn-primary"
                     disabled={shareSubmitting}
                   >
-                    {shareSubmitting ? 'Sharing...' : 'Grant Access'}
+                    {shareSubmitting ? 'Granting...' : 'Grant Access'}
                   </button>
                 </div>
               </form>
@@ -1291,15 +1377,15 @@ function App() {
                 </div>
               )}
 
-              <h4 style={{ fontSize: 14, color: '#172d59', marginBottom: 10 }}>
+              <h4 style={{ fontSize: 13.5, color: '#0f172a', marginBottom: 10 }}>
                 Access History &amp; Active Shares
               </h4>
 
               {sharesLoading ? (
                 <p>Loading shares...</p>
               ) : sharesList.length === 0 ? (
-                <p style={{ fontSize: 13, color: '#6b7890' }}>
-                  This document has not been shared with anyone yet.
+                <p style={{ fontSize: 13, color: '#64748b' }}>
+                  This document has not been shared yet.
                 </p>
               ) : (
                 sharesList.map((share) => (
@@ -1308,11 +1394,11 @@ function App() {
                       <div style={{ fontWeight: 700, fontSize: 14 }}>
                         {share.shared_with_name} ({share.shared_with})
                       </div>
-                      <div style={{ fontSize: 12, color: '#6b7890' }}>
+                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
                         {share.is_active ? (
-                          <span className="badge badge-download">Active</span>
+                          <span className="badge badge-teal">Active</span>
                         ) : (
-                          <span className="badge badge-danger">
+                          <span className="badge badge-red">
                             Revoked {formatDate(share.revoked_at)}
                           </span>
                         )}
@@ -1322,8 +1408,7 @@ function App() {
                     {share.is_active && (
                       <div className="doc-actions">
                         <select
-                          className="audit-select"
-                          style={{ width: 'auto' }}
+                          className="select-input"
                           value={share.permission}
                           onChange={(e) =>
                             handleChangeSharePermission(share.id, e.target.value)
@@ -1358,7 +1443,7 @@ function App() {
               <div className="modal-header">
                 <div>
                   <h3>{viewerDoc.filename}</h3>
-                  <small style={{ color: '#64718a' }}>
+                  <small style={{ color: '#64748b' }}>
                     Permission:{' '}
                     {viewerDoc.permission === 'download'
                       ? 'View & Download'
@@ -1439,7 +1524,7 @@ function App() {
                   <table className="audit-table">
                     <thead>
                       <tr>
-                        <th>Time</th>
+                        <th>Timestamp</th>
                         <th>Actor</th>
                         <th>Action</th>
                         <th>Details</th>
@@ -1452,14 +1537,14 @@ function App() {
                           <td>{formatDate(entry.timestamp)}</td>
                           <td>{entry.actor_email}</td>
                           <td>
-                            <span className="badge badge-view">
+                            <span className="badge badge-slate">
                               {ACTION_LABELS[entry.action] || entry.action}
                             </span>
                           </td>
                           <td>{entry.details}</td>
                           <td>
-                            <span className="hash-code">
-                              {entry.entry_hash.slice(0, 10)}...
+                            <span className="hash-pill">
+                              {entry.entry_hash.slice(0, 12)}…
                             </span>
                           </td>
                         </tr>
@@ -1476,47 +1561,55 @@ function App() {
   }
 
   return (
-    <div className="app-container">
-      <header className="navbar">
-        <div className="brand">
-          <div className="brand-icon">T</div>
+    <div className="auth-shell">
+      <section className="auth-hero">
+        <div className="brand-mark">
+          <div className="brand-hex">TV</div>
           <span>TrustVault</span>
         </div>
 
-        <span className="secure-label">🔒 Secure Document Sharing</span>
-      </header>
-
-      <main className="main-content">
-        <section className="welcome-section">
-          <div className="welcome-icon">🛡️</div>
-
-          <h1>
-            Your documents.
-            <br />
-            Your control.
-          </h1>
-
+        <div className="hero-copy">
+          <span className="hero-kicker">Server-Enforced Document Vault</span>
+          <h1>Confidential files, strictly on your terms.</h1>
           <p>
-            Store, share and manage your confidential documents securely with
-            server-side authorization, instant revocation, and tamper-evident
-            audit logs.
+            Every document starts private. Grant view-only or download permissions
+            to colleagues, revoke access in one click, and verify every event in
+            an append-only SHA-256 audit chain.
           </p>
 
-          <div className="feature-list">
-            <div>✓ Private by default — server-side authorization</div>
-            <div>✓ Granular view-only and download permissions</div>
-            <div>✓ Instant access revocation</div>
-            <div>✓ Append-only SHA-256 hash-linked audit trail</div>
+          <div className="hero-pillars">
+            <div className="pillar-box">
+              <strong>Private Storage</strong>
+              <span>Zero static URLs or client-only checks</span>
+            </div>
+            <div className="pillar-box">
+              <strong>Instant Revocation</strong>
+              <span>No-store headers + live share checks</span>
+            </div>
+            <div className="pillar-box">
+              <strong>View vs Download</strong>
+              <span>Role-scoped endpoints enforced server-side</span>
+            </div>
+            <div className="pillar-box">
+              <strong>Hash-Linked Audit</strong>
+              <span>Append-only trail with chain verification</span>
+            </div>
           </div>
-        </section>
+        </div>
 
-        <section className="auth-card">
+        <div className="hero-foot">
+          © 2026 TrustVault · Built with Flask, PostgreSQL &amp; React
+        </div>
+      </section>
+
+      <section className="auth-panel-wrap">
+        <div className="auth-card">
           <div className="form-heading">
-            <h2>{isLogin ? 'Welcome back!' : 'Create your account'}</h2>
+            <h2>{isLogin ? 'Sign in to TrustVault' : 'Create your vault'}</h2>
             <p>
               {isLogin
-                ? 'Sign in to access your secure vault.'
-                : 'Join TrustVault and protect your documents.'}
+                ? 'Access your owned and shared documents.'
+                : 'Register an account to store and share files securely.'}
             </p>
           </div>
 
@@ -1529,9 +1622,8 @@ function App() {
                 setAuthBanner(null)
               }}
             >
-              Login
+              Sign In
             </button>
-
             <button
               type="button"
               className={!isLogin ? 'active' : ''}
@@ -1540,7 +1632,7 @@ function App() {
                 setAuthBanner(null)
               }}
             >
-              Register
+              Create Account
             </button>
           </div>
 
@@ -1563,7 +1655,7 @@ function App() {
               <label>Email Address</label>
               <input
                 type="email"
-                placeholder="Enter your email"
+                placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
@@ -1602,8 +1694,8 @@ function App() {
               {loading
                 ? 'Please wait...'
                 : isLogin
-                  ? 'Sign In →'
-                  : 'Create Account →'}
+                  ? 'Enter Vault →'
+                  : 'Create Vault Account →'}
             </button>
 
             {authBanner && (
@@ -1611,20 +1703,15 @@ function App() {
                 className={`banner ${
                   authBanner.type === 'error' ? 'banner-error' : 'banner-success'
                 }`}
+                style={{ marginTop: 14 }}
                 role="status"
               >
                 {authBanner.text}
               </div>
             )}
           </form>
-
-          <p className="security-note">
-            🔐 Your documents are private and protected.
-          </p>
-        </section>
-      </main>
-
-      <footer>© 2026 TrustVault. Secure sharing. Complete control.</footer>
+        </div>
+      </section>
     </div>
   )
 }
